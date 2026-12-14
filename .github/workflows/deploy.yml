@@ -60,13 +60,15 @@ jobs:
           docker build -t "$REGISTRY/$REPOSITORY:$TAG" ./backend
           docker push "$REGISTRY/$REPOSITORY:$TAG"
 
-      - name: Deploy frontend task definition
+     
+
+      - name: Deploy backend task definition
         env:
           CLUSTER: ${{ vars.ECS_CLUSTER }}
-          SERVICE: ${{ vars.ECS_FRONTEND_SERVICE }}
-          FAMILY: ${{ vars.ECS_FRONTEND_TASK_FAMILY }}
-          CONTAINER: frontend
-          IMAGE: ${{ steps.ecr.outputs.registry }}/${{ vars.ECR_FRONTEND }}:${{ steps.meta.outputs.tag }}
+          SERVICE: ${{ vars.ECS_BACKEND_SERVICE }}
+          FAMILY: ${{ vars.ECS_BACKEND_TASK_FAMILY }}
+          CONTAINER: backend
+          IMAGE: ${{ steps.ecr.outputs.registry }}/${{ vars.ECR_BACKEND }}:${{ steps.meta.outputs.tag }}
         run: |
           aws ecs describe-task-definition \
             --task-definition "$FAMILY" \
@@ -95,13 +97,15 @@ jobs:
             --cluster "$CLUSTER" \
             --services "$SERVICE"
 
-      - name: Deploy backend task definition
+
+
+      - name: Deploy frontend task definition
         env:
           CLUSTER: ${{ vars.ECS_CLUSTER }}
-          SERVICE: ${{ vars.ECS_BACKEND_SERVICE }}
-          FAMILY: ${{ vars.ECS_BACKEND_TASK_FAMILY }}
-          CONTAINER: backend
-          IMAGE: ${{ steps.ecr.outputs.registry }}/${{ vars.ECR_BACKEND }}:${{ steps.meta.outputs.tag }}
+          SERVICE: ${{ vars.ECS_FRONTEND_SERVICE }}
+          FAMILY: ${{ vars.ECS_FRONTEND_TASK_FAMILY }}
+          CONTAINER: frontend
+          IMAGE: ${{ steps.ecr.outputs.registry }}/${{ vars.ECR_FRONTEND }}:${{ steps.meta.outputs.tag }}
         run: |
           aws ecs describe-task-definition \
             --task-definition "$FAMILY" \
