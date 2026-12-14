@@ -1,0 +1,131 @@
+name: Build and deploy Travel Planning AI to ECS
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - "frontend/**"
+      - "backend/**"
+      - ".github/workflows/deploy.yml"
+  workflow_dispatch:
+
+permissions:
+  id-token: write
+  contents: read
+
+concurrency:
+  group: waypoint-travel-production
+  cancel-in-progress: false
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Configure AWS credentials with GitHub OIDC
+        uses: aws-actions/configure-aws-credentials@v4
+        with:
+          role-to-assume: ${{ vars.AWS_ROLE_ARN }}
+          aws-region: ${{ vars.AWS_REGION }}
+
+      - name: Login to Amazon ECR
+        id: ecr
+        uses: aws-actions/amazon-ecr-login@v2
+
+      - name: Define immutable image tag
+        id: meta
+        shell: bash
+        run: echo "tag=release-${GITHUB_SHA}" >> "$GITHUB_OUTPUT"
+
+      - name: Build and push frontend image
+        env:
+          REGISTRY: ${{ steps.ecr.outputs.registry }}
+          REPOSITORY: ${{ vars.ECR_FRONTEND }}
+          TAG: ${{ steps.meta.outputs.tag }}
+        run: |
+          docker build \
+            --build-arg VITE_API_BASE_URL= \
+            -t "$REGISTRY/$REPOSITORY:$TAG" \
+            ./frontend
+          docker push "$REGISTRY/$REPOSITORY:$TAG"
+
+      - name: Build and push backend image
+        env:
+          REGISTRY: ${{ steps.ecr.outputs.registry }}
+          REPOSITORY: ${{ vars.ECR_BACKEND }}
+          TAG: ${{ steps.meta.outputs.tag }}
+        run: |
+          docker build -t "$REGISTRY/$REPOSITORY:$TAG" ./backend
+          docker push "$REGISTRY/$REPOSITORY:$TAG"
+
+      - name: Deploy frontend task definition
+        env:
+          CLUSTER: ${{ vars.ECS_CLUSTER }}
+          SERVICE: ${{ vars.ECS_FRONTEND_SERVICE }}
+          FAMILY: ${{ vars.ECS_FRONTEND_TASK_FAMILY }}
+          CONTAINER: frontend
+          IMAGE: ${{ steps.ecr.outputs.registry }}/${{ vars.ECR_FRONTEND }}:${{ steps.meta.outputs.tag }}
+        run: |
+          aws ecs describe-task-definition \
+            --task-definition "$FAMILY" \
+            --query taskDefinition > task-definition.json
+
+          jq --arg image "$IMAGE" --arg container "$CONTAINER" '
+            del(.taskDefinitionArn, .revision, .status, .requiresAttributes,
+                .compatibilities, .registeredAt, .registeredBy)
+            | .containerDefinitions |= map(
+                if .name == $container then .image = $image else . end
+              )
+          ' task-definition.json > rendered-task-definition.json
+
+          TASK_ARN=$(aws ecs register-task-definition \
+            --cli-input-json file://rendered-task-definition.json \
+            --query 'taskDefinition.taskDefinitionArn' \
+            --output text)
+
+          aws ecs update-service \
+            --cluster "$CLUSTER" \
+            --service "$SERVICE" \
+            --task-definition "$TASK_ARN" \
+            --desired-count 1
+
+          aws ecs wait services-stable \
+            --cluster "$CLUSTER" \
+            --services "$SERVICE"
+
+      - name: Deploy backend task definition
+        env:
+          CLUSTER: ${{ vars.ECS_CLUSTER }}
+          SERVICE: ${{ vars.ECS_BACKEND_SERVICE }}
+          FAMILY: ${{ vars.ECS_BACKEND_TASK_FAMILY }}
+          CONTAINER: backend
+          IMAGE: ${{ steps.ecr.outputs.registry }}/${{ vars.ECR_BACKEND }}:${{ steps.meta.outputs.tag }}
+        run: |
+          aws ecs describe-task-definition \
+            --task-definition "$FAMILY" \
+            --query taskDefinition > task-definition.json
+
+          jq --arg image "$IMAGE" --arg container "$CONTAINER" '
+            del(.taskDefinitionArn, .revision, .status, .requiresAttributes,
+                .compatibilities, .registeredAt, .registeredBy)
+            | .containerDefinitions |= map(
+                if .name == $container then .image = $image else . end
+              )
+          ' task-definition.json > rendered-task-definition.json
+
+          TASK_ARN=$(aws ecs register-task-definition \
+            --cli-input-json file://rendered-task-definition.json \
+            --query 'taskDefinition.taskDefinitionArn' \
+            --output text)
+
+          aws ecs update-service \
+            --cluster "$CLUSTER" \
+            --service "$SERVICE" \
+            --task-definition "$TASK_ARN" \
+            --desired-count 1
+
+          aws ecs wait services-stable \
+            --cluster "$CLUSTER" \
+            --services "$SERVICE"
