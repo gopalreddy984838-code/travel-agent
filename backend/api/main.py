@@ -175,9 +175,10 @@ def _thread_config(
 
 # ============================================================
 # Health Check
+# ALB health check endpoint: /api/v1/health
 # ============================================================
 
-@api.get("/health")
+@api.get("/api/v1/health")
 async def health(request: Request):
     graph_ready = getattr(
         request.app.state,
