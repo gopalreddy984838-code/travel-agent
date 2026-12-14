@@ -16,7 +16,7 @@ from mcp.server.fastmcp import FastMCP
 BASE_DIR = Path(__file__).resolve().parent.parent
 load_dotenv(BASE_DIR / ".env")
 
-API_KEY = os.getenv("OPENWEATHER_API_KEY")
+API_KEY = "6b8112248929ce535f7bedfd2f0c683c"
 
 BASE_URL = "https://api.openweathermap.org/data/2.5"
 TIMEOUT = 30
