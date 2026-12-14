@@ -1,7 +1,17 @@
-# Simple AWS infrastructure for demonstrating ECS Fargate deployment.
-# ECS tasks run in public subnets with public IPs to avoid NAT Gateway costs.
-# Security groups only allow inbound application traffic from the ALB.
-# PostgreSQL remains in private subnets.
+# Simple AWS infrastructure for a React + FastAPI application on ECS Fargate.
+#
+# Demo-oriented networking:
+# - ALB and ECS tasks use public subnets.
+# - ECS tasks receive public IPs so they can pull images and call external APIs
+#   without a NAT Gateway.
+# - RDS PostgreSQL stays in private subnets.
+#
+# IMPORTANT:
+# - Keep Terraform state encrypted and access-controlled. This configuration
+#   places application secrets and the generated database password in state.
+# - Use unique image tags with immutable ECR repositories (for example, the
+#   Git commit SHA).
+# - This file assumes the variables referenced below are declared in variables.tf.
 
 data "aws_availability_zones" "available" {
   state = "available"
@@ -18,28 +28,42 @@ locals {
     TAVILY_API_KEY         = var.tavily_api_key
     AVIATION_STACK_API_KEY = var.aviation_stack_api_key
     OPENWEATHER_API_KEY    = var.openweather_api_key
-    DATABASE_URL           = "postgresql://${var.db_username}:${random_password.db.result}@${aws_db_instance.postgres.address}:${aws_db_instance.postgres.port}/${var.db_name}?sslmode=require"
-    LOGFIRE_TOKEN          = var.logfire_token
-    LOGFIRE_SERVICE_NAME   = local.name
-    LANGFUSE_PUBLIC_KEY    = var.langfuse_public_key
-    LANGFUSE_SECRET_KEY    = var.langfuse_secret_key
-    LANGFUSE_HOST          = var.langfuse_host
-    CORS_ORIGINS           = ""
+
+    DATABASE_URL = "postgresql://${var.db_username}:${random_password.db.result}@${aws_db_instance.postgres.address}:${aws_db_instance.postgres.port}/${var.db_name}?sslmode=require"
+
+    LOGFIRE_TOKEN        = var.logfire_token
+    LOGFIRE_SERVICE_NAME = local.name
+    LANGFUSE_PUBLIC_KEY  = var.langfuse_public_key
+    LANGFUSE_SECRET_KEY  = var.langfuse_secret_key
+    LANGFUSE_HOST        = var.langfuse_host
+
+    # Set this to the public frontend origin(s) accepted by your FastAPI app.
+    # The current source file did not define a CORS variable, so this remains
+    # empty until you add a dedicated variable and pass its value here.
+    CORS_ORIGINS = ""
   }
 }
 
 # -------------------------------------------------------------------
-# 1. Network: two public subnets for ALB/ECS and two private DB subnets
+# 1. Network: public ALB/ECS subnets and private database subnets
 # -------------------------------------------------------------------
 
 resource "aws_vpc" "main" {
   cidr_block           = var.vpc_cidr
   enable_dns_support   = true
   enable_dns_hostnames = true
+
+  tags = {
+    Name = local.name
+  }
 }
 
 resource "aws_internet_gateway" "main" {
   vpc_id = aws_vpc.main.id
+
+  tags = {
+    Name = "${local.name}-igw"
+  }
 }
 
 resource "aws_subnet" "public" {
@@ -48,6 +72,10 @@ resource "aws_subnet" "public" {
   availability_zone       = local.azs[count.index]
   cidr_block              = cidrsubnet(var.vpc_cidr, 8, count.index)
   map_public_ip_on_launch = true
+
+  tags = {
+    Name = "${local.name}-public-${count.index + 1}"
+  }
 }
 
 resource "aws_route_table" "public" {
@@ -56,6 +84,10 @@ resource "aws_route_table" "public" {
   route {
     cidr_block = "0.0.0.0/0"
     gateway_id = aws_internet_gateway.main.id
+  }
+
+  tags = {
+    Name = "${local.name}-public"
   }
 }
 
@@ -66,16 +98,24 @@ resource "aws_route_table_association" "public" {
 }
 
 resource "aws_subnet" "database" {
-  count             = 2
-  vpc_id            = aws_vpc.main.id
-  availability_zone = local.azs[count.index]
-  cidr_block        = cidrsubnet(var.vpc_cidr, 8, count.index + 10)
-  # No public IP and no internet route: database subnets stay private.
+  count                   = 2
+  vpc_id                  = aws_vpc.main.id
+  availability_zone       = local.azs[count.index]
+  cidr_block              = cidrsubnet(var.vpc_cidr, 8, count.index + 10)
+  map_public_ip_on_launch = false
+
+  tags = {
+    Name = "${local.name}-database-${count.index + 1}"
+  }
 }
 
 resource "aws_db_subnet_group" "postgres" {
   name       = "${local.name}-db-subnets"
   subnet_ids = aws_subnet.database[*].id
+
+  tags = {
+    Name = "${local.name}-db-subnets"
+  }
 }
 
 # -------------------------------------------------------------------
@@ -84,10 +124,11 @@ resource "aws_db_subnet_group" "postgres" {
 
 resource "aws_security_group" "alb" {
   name        = "${local.name}-alb"
-  description = "Allow public HTTP traffic to the load balancer"
+  description = "Allow public HTTP traffic to the application load balancer"
   vpc_id      = aws_vpc.main.id
 
   ingress {
+    description = "Public HTTP"
     from_port   = 80
     to_port     = 80
     protocol    = "tcp"
@@ -95,19 +136,25 @@ resource "aws_security_group" "alb" {
   }
 
   egress {
+    description = "Allow ALB to reach targets and AWS services"
     from_port   = 0
     to_port     = 0
     protocol    = "-1"
     cidr_blocks = ["0.0.0.0/0"]
   }
+
+  tags = {
+    Name = "${local.name}-alb"
+  }
 }
 
 resource "aws_security_group" "ecs" {
   name        = "${local.name}-ecs"
-  description = "Only the ALB can reach the ECS containers"
+  description = "Allow application traffic only from the ALB"
   vpc_id      = aws_vpc.main.id
 
   ingress {
+    description     = "Frontend traffic from ALB"
     from_port       = 80
     to_port         = 80
     protocol        = "tcp"
@@ -115,6 +162,7 @@ resource "aws_security_group" "ecs" {
   }
 
   ingress {
+    description     = "Backend traffic from ALB"
     from_port       = 8000
     to_port         = 8000
     protocol        = "tcp"
@@ -122,10 +170,15 @@ resource "aws_security_group" "ecs" {
   }
 
   egress {
+    description = "Allow ECS tasks to pull images and call external APIs"
     from_port   = 0
     to_port     = 0
     protocol    = "-1"
     cidr_blocks = ["0.0.0.0/0"]
+  }
+
+  tags = {
+    Name = "${local.name}-ecs"
   }
 }
 
@@ -135,35 +188,50 @@ resource "aws_security_group" "database" {
   vpc_id      = aws_vpc.main.id
 
   ingress {
+    description     = "PostgreSQL from ECS tasks"
     from_port       = 5432
     to_port         = 5432
     protocol        = "tcp"
     security_groups = [aws_security_group.ecs.id]
   }
+
+  tags = {
+    Name = "${local.name}-database"
+  }
 }
 
 # -------------------------------------------------------------------
-# 3. ECR: one Docker repository per application container
+# 3. ECR: one immutable Docker repository per application container
 # -------------------------------------------------------------------
 
 resource "aws_ecr_repository" "frontend" {
   name                 = "${local.name}-frontend"
   image_tag_mutability = "IMMUTABLE"
+
   image_scanning_configuration {
     scan_on_push = true
+  }
+
+  tags = {
+    Name = "${local.name}-frontend"
   }
 }
 
 resource "aws_ecr_repository" "backend" {
   name                 = "${local.name}-backend"
   image_tag_mutability = "IMMUTABLE"
+
   image_scanning_configuration {
     scan_on_push = true
+  }
+
+  tags = {
+    Name = "${local.name}-backend"
   }
 }
 
 # -------------------------------------------------------------------
-# 4. PostgreSQL: private RDS database for LangGraph checkpoints
+# 4. PostgreSQL: private RDS database for application/checkpoint data
 # -------------------------------------------------------------------
 
 resource "random_password" "db" {
@@ -183,11 +251,18 @@ resource "aws_db_instance" "postgres" {
   db_subnet_group_name   = aws_db_subnet_group.postgres.name
   vpc_security_group_ids = [aws_security_group.database.id]
 
-  publicly_accessible    = false
-  storage_encrypted      = true
+  publicly_accessible     = false
+  storage_encrypted       = true
   backup_retention_period = 1
-  deletion_protection    = false
-  skip_final_snapshot    = true
+
+  # Kept demo-friendly to match the original configuration. For production,
+  # enable deletion protection and take a final snapshot before deletion.
+  deletion_protection = false
+  skip_final_snapshot = true
+
+  tags = {
+    Name = "${local.name}-postgres"
+  }
 }
 
 # -------------------------------------------------------------------
@@ -197,21 +272,27 @@ resource "aws_db_instance" "postgres" {
 resource "aws_secretsmanager_secret" "application" {
   name                    = "${local.name}/application"
   recovery_window_in_days = 7
+
+  tags = {
+    Name = "${local.name}-application-secrets"
+  }
 }
 
 resource "aws_secretsmanager_secret_version" "application" {
   secret_id     = aws_secretsmanager_secret.application.id
   secret_string = jsonencode(local.secret_values)
-  depends_on    = [aws_db_instance.postgres]
+
+  depends_on = [aws_db_instance.postgres]
 }
 
 # -------------------------------------------------------------------
-# 6. ECS IAM roles, cluster and logs
+# 6. ECS IAM roles, cluster and CloudWatch logs
 # -------------------------------------------------------------------
 
 data "aws_iam_policy_document" "ecs_assume_role" {
   statement {
     actions = ["sts:AssumeRole"]
+
     principals {
       type        = "Service"
       identifiers = ["ecs-tasks.amazonaws.com"]
@@ -235,11 +316,13 @@ resource "aws_iam_role_policy" "execution_secrets" {
 
   policy = jsonencode({
     Version = "2012-10-17"
-    Statement = [{
-      Effect   = "Allow"
-      Action   = ["secretsmanager:GetSecretValue"]
-      Resource = aws_secretsmanager_secret.application.arn
-    }]
+    Statement = [
+      {
+        Effect   = "Allow"
+        Action   = ["secretsmanager:GetSecretValue"]
+        Resource = aws_secretsmanager_secret.application.arn
+      }
+    ]
   })
 }
 
@@ -250,6 +333,10 @@ resource "aws_iam_role" "task" {
 
 resource "aws_ecs_cluster" "main" {
   name = "${local.name}-cluster"
+
+  tags = {
+    Name = "${local.name}-cluster"
+  }
 }
 
 resource "aws_cloudwatch_log_group" "frontend" {
@@ -262,8 +349,8 @@ resource "aws_cloudwatch_log_group" "backend" {
   retention_in_days = 7
 }
 
-# Task definitions start with placeholder images. GitHub Actions replaces
-# the image URI and registers a new revision during the first deployment.
+# Task definitions start with public placeholder images. GitHub Actions should
+# render the real ECR image URI into a new task-definition revision at deploy.
 
 resource "aws_ecs_task_definition" "frontend" {
   family                   = "${local.name}-frontend"
@@ -274,23 +361,29 @@ resource "aws_ecs_task_definition" "frontend" {
   execution_role_arn       = aws_iam_role.execution.arn
   task_role_arn            = aws_iam_role.task.arn
 
-  container_definitions = jsonencode([{
-    name      = "frontend"
-    image     = "public.ecr.aws/nginx/nginx:stable-alpine"
-    essential = true
-    portMappings = [{
-      containerPort = 80
-      protocol      = "tcp"
-    }]
-    logConfiguration = {
-      logDriver = "awslogs"
-      options = {
-        awslogs-group         = aws_cloudwatch_log_group.frontend.name
-        awslogs-region        = var.aws_region
-        awslogs-stream-prefix = "ecs"
+  container_definitions = jsonencode([
+    {
+      name      = "frontend"
+      image     = "public.ecr.aws/nginx/nginx:stable-alpine"
+      essential = true
+
+      portMappings = [
+        {
+          containerPort = 80
+          protocol      = "tcp"
+        }
+      ]
+
+      logConfiguration = {
+        logDriver = "awslogs"
+        options = {
+          awslogs-group         = aws_cloudwatch_log_group.frontend.name
+          awslogs-region        = var.aws_region
+          awslogs-stream-prefix = "ecs"
+        }
       }
     }
-  }])
+  ])
 }
 
 resource "aws_ecs_task_definition" "backend" {
@@ -302,39 +395,54 @@ resource "aws_ecs_task_definition" "backend" {
   execution_role_arn       = aws_iam_role.execution.arn
   task_role_arn            = aws_iam_role.task.arn
 
-  container_definitions = jsonencode([{
-    name      = "backend"
-    image     = "public.ecr.aws/docker/library/python:3.13-slim"
-    essential = true
-    portMappings = [{
-      containerPort = 8000
-      protocol      = "tcp"
-    }]
-    secrets = [
-      for key in [
-        "AI_CREDITS_API_KEY", "AI_CREDITS_BASE_URL", "AI_CREDITS_MODEL",
-        "TAVILY_API_KEY", "AVIATION_STACK_API_KEY", "OPENWEATHER_API_KEY",
-        "DATABASE_URL", "LOGFIRE_TOKEN", "LOGFIRE_SERVICE_NAME",
-        "LANGFUSE_PUBLIC_KEY", "LANGFUSE_SECRET_KEY", "LANGFUSE_HOST",
-        "CORS_ORIGINS"
-      ] : {
-        name      = key
-        valueFrom = "${aws_secretsmanager_secret.application.arn}:${key}::"
-      }
-    ]
-    logConfiguration = {
-      logDriver = "awslogs"
-      options = {
-        awslogs-group         = aws_cloudwatch_log_group.backend.name
-        awslogs-region        = var.aws_region
-        awslogs-stream-prefix = "ecs"
+  container_definitions = jsonencode([
+    {
+      name      = "backend"
+      image     = "public.ecr.aws/docker/library/python:3.13-slim"
+      essential = true
+
+      portMappings = [
+        {
+          containerPort = 8000
+          protocol      = "tcp"
+        }
+      ]
+
+      secrets = [
+        for key in [
+          "AI_CREDITS_API_KEY",
+          "AI_CREDITS_BASE_URL",
+          "AI_CREDITS_MODEL",
+          "TAVILY_API_KEY",
+          "AVIATION_STACK_API_KEY",
+          "OPENWEATHER_API_KEY",
+          "DATABASE_URL",
+          "LOGFIRE_TOKEN",
+          "LOGFIRE_SERVICE_NAME",
+          "LANGFUSE_PUBLIC_KEY",
+          "LANGFUSE_SECRET_KEY",
+          "LANGFUSE_HOST",
+          "CORS_ORIGINS"
+          ] : {
+          name      = key
+          valueFrom = "${aws_secretsmanager_secret.application.arn}:${key}::"
+        }
+      ]
+
+      logConfiguration = {
+        logDriver = "awslogs"
+        options = {
+          awslogs-group         = aws_cloudwatch_log_group.backend.name
+          awslogs-region        = var.aws_region
+          awslogs-stream-prefix = "ecs"
+        }
       }
     }
-  }])
+  ])
 }
 
 # -------------------------------------------------------------------
-# 7. Application Load Balancer: /api/* -> FastAPI, everything else -> React
+# 7. Application Load Balancer: /api/* -> FastAPI, all other paths -> React
 # -------------------------------------------------------------------
 
 resource "aws_lb" "main" {
@@ -343,6 +451,10 @@ resource "aws_lb" "main" {
   internal           = false
   security_groups    = [aws_security_group.alb.id]
   subnets            = aws_subnet.public[*].id
+
+  tags = {
+    Name = "${local.name}-alb"
+  }
 }
 
 resource "aws_lb_target_group" "frontend" {
@@ -352,9 +464,18 @@ resource "aws_lb_target_group" "frontend" {
   target_type = "ip"
   vpc_id      = aws_vpc.main.id
 
+  # Standard Nginx/React static hosting serves the application at "/".
   health_check {
-    path    = "/health"
-    matcher = "200"
+    path                = "/"
+    matcher             = "200-399"
+    healthy_threshold   = 2
+    unhealthy_threshold = 3
+    interval            = 30
+    timeout             = 5
+  }
+
+  tags = {
+    Name = "${local.name}-frontend"
   }
 }
 
@@ -365,9 +486,19 @@ resource "aws_lb_target_group" "backend" {
   target_type = "ip"
   vpc_id      = aws_vpc.main.id
 
+  # The previously shared FastAPI project exposed /api/v1/health.
+  # Change this if your current application uses a different health route.
   health_check {
-    path    = "/health"
-    matcher = "200"
+    path                = "/api/v1/health"
+    matcher             = "200"
+    healthy_threshold   = 2
+    unhealthy_threshold = 3
+    interval            = 30
+    timeout             = 5
+  }
+
+  tags = {
+    Name = "${local.name}-backend"
   }
 }
 
@@ -393,13 +524,13 @@ resource "aws_lb_listener_rule" "api" {
 
   condition {
     path_pattern {
-      values = ["/api/*", "/health"]
+      values = ["/api/*"]
     }
   }
 }
 
 # -------------------------------------------------------------------
-# 8. ECS services: start at zero; GitHub Actions starts them after ECR push
+# 8. ECS services: start at zero; GitHub Actions deploys and scales them
 # -------------------------------------------------------------------
 
 resource "aws_ecs_service" "frontend" {
@@ -421,10 +552,21 @@ resource "aws_ecs_service" "frontend" {
     container_port   = 80
   }
 
-  depends_on = [aws_lb_listener.http]
+  depends_on = [
+    aws_lb_listener.http,
+    aws_iam_role_policy_attachment.execution_managed,
+    aws_iam_role_policy.execution_secrets
+  ]
 
   lifecycle {
-    ignore_changes = [desired_count, task_definition]
+    ignore_changes = [
+      desired_count,
+      task_definition
+    ]
+  }
+
+  tags = {
+    Name = "${local.name}-frontend-service"
   }
 }
 
@@ -447,20 +589,38 @@ resource "aws_ecs_service" "backend" {
     container_port   = 8000
   }
 
-  depends_on = [aws_lb_listener.http]
+  depends_on = [
+    aws_lb_listener.http,
+    aws_iam_role_policy_attachment.execution_managed,
+    aws_iam_role_policy.execution_secrets
+  ]
 
   lifecycle {
-    ignore_changes = [desired_count, task_definition]
+    ignore_changes = [
+      desired_count,
+      task_definition
+    ]
+  }
+
+  tags = {
+    Name = "${local.name}-backend-service"
   }
 }
 
 # -------------------------------------------------------------------
-# 9. GitHub Actions OIDC role: allows this repository to push and deploy
-# Create the GitHub OIDC identity provider once in AWS IAM beforehand.
+# 9. GitHub Actions OIDC role: ECR push and ECS deployment
+#
+# Create the GitHub OIDC provider once in IAM:
+# URL      = https://token.actions.githubusercontent.com
+# Audience = sts.amazonaws.com
+#
+# github_owner and github_repository must be the literal GitHub owner and
+# repository names, not numeric IDs or a combined URL.
 # -------------------------------------------------------------------
 
 data "aws_iam_policy_document" "github_assume_role" {
   statement {
+    effect  = "Allow"
     actions = ["sts:AssumeRoleWithWebIdentity"]
 
     principals {
@@ -485,6 +645,10 @@ data "aws_iam_policy_document" "github_assume_role" {
 resource "aws_iam_role" "github_actions" {
   name               = "${local.name}-github-actions"
   assume_role_policy = data.aws_iam_policy_document.github_assume_role.json
+
+  tags = {
+    Name = "${local.name}-github-actions"
+  }
 }
 
 resource "aws_iam_role_policy" "github_deploy" {
@@ -493,17 +657,26 @@ resource "aws_iam_role_policy" "github_deploy" {
 
   policy = jsonencode({
     Version = "2012-10-17"
+
     Statement = [
+      # ECR login token is account-wide and therefore uses Resource "*".
       {
+        Sid      = "ECRAuthorization"
         Effect   = "Allow"
         Action   = ["ecr:GetAuthorizationToken"]
         Resource = "*"
       },
+
+      # Push permissions plus image/manifest read permissions used by Docker
+      # and registry clients when checking an image manifest.
       {
+        Sid    = "ECRPushAndManifestRead"
         Effect = "Allow"
         Action = [
           "ecr:BatchCheckLayerAvailability",
+          "ecr:BatchGetImage",
           "ecr:CompleteLayerUpload",
+          "ecr:GetDownloadUrlForLayer",
           "ecr:InitiateLayerUpload",
           "ecr:PutImage",
           "ecr:UploadLayerPart"
@@ -513,7 +686,11 @@ resource "aws_iam_role_policy" "github_deploy" {
           aws_ecr_repository.backend.arn
         ]
       },
+
+      # Registering task definitions requires "*"; task-definition revisions
+      # are not restricted to the ECS service ARN.
       {
+        Sid    = "ECSRegisterAndDescribeTaskDefinitions"
         Effect = "Allow"
         Action = [
           "ecs:DescribeTaskDefinition",
@@ -521,20 +698,31 @@ resource "aws_iam_role_policy" "github_deploy" {
         ]
         Resource = "*"
       },
+
+      # UpdateService supports service-level resource permissions.
       {
+        Sid    = "ECSUpdateServices"
         Effect = "Allow"
-        Action = [
-          "ecs:UpdateService",
-          "ecs:DescribeServices"
-        ]
+        Action = ["ecs:UpdateService"]
         Resource = [
-          aws_ecs_service.frontend.id,
-          aws_ecs_service.backend.id
+          aws_ecs_service.frontend.arn,
+          aws_ecs_service.backend.arn
         ]
       },
+
+      # DescribeServices requires Resource "*".
       {
+        Sid      = "ECSDescribeServices"
         Effect   = "Allow"
-        Action   = ["iam:PassRole"]
+        Action   = ["ecs:DescribeServices"]
+        Resource = "*"
+      },
+
+      # GitHub Actions may pass only the two ECS task roles to ECS tasks.
+      {
+        Sid    = "PassECSTaskRoles"
+        Effect = "Allow"
+        Action = ["iam:PassRole"]
         Resource = [
           aws_iam_role.execution.arn,
           aws_iam_role.task.arn
