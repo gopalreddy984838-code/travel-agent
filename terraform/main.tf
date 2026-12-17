@@ -607,6 +607,14 @@ resource "aws_ecs_service" "backend" {
   }
 }
 
+resource "aws_iam_openid_connect_provider" "github" {
+  url = "https://token.actions.githubusercontent.com"
+
+  client_id_list = [
+    "sts.amazonaws.com"
+  ]
+}
+
 # -------------------------------------------------------------------
 # 9. GitHub Actions OIDC role: ECR push and ECS deployment
 #
@@ -643,12 +651,31 @@ data "aws_iam_policy_document" "github_assume_role" {
 }
 
 resource "aws_iam_role" "github_actions" {
-  name               = "${local.name}-github-actions"
-  assume_role_policy = data.aws_iam_policy_document.github_assume_role.json
+  name = "waypoint-travel-demo-github-actions"
 
-  tags = {
-    Name = "${local.name}-github-actions"
-  }
+  assume_role_policy = jsonencode({
+    Version = "2012-10-17"
+
+    Statement = [{
+      Effect = "Allow"
+
+      Principal = {
+        Federated = aws_iam_openid_connect_provider.github.arn
+      }
+
+      Action = "sts:AssumeRoleWithWebIdentity"
+
+      Condition = {
+        StringEquals = {
+          "token.actions.githubusercontent.com:aud" = "sts.amazonaws.com"
+        }
+
+        StringLike = {
+          "token.actions.githubusercontent.com:sub" = "repo:gopalreddy984838-code@348134547/travel-agent@1496538660:ref:refs/heads/main"
+        }
+      }
+    }]
+  })
 }
 
 resource "aws_iam_role_policy" "github_deploy" {
@@ -715,6 +742,20 @@ resource "aws_iam_role_policy" "github_deploy" {
         Sid      = "ECSDescribeServices"
         Effect   = "Allow"
         Action   = ["ecs:DescribeServices"]
+        Resource = "*"
+      },
+
+      # Read-only ELB permissions used by the workflow to discover the
+      # frontend Load Balancer URL and check target health.
+      {
+        Sid    = "ELBReadLoadBalancerDetails"
+        Effect = "Allow"
+        Action = [
+          "elasticloadbalancing:DescribeTargetGroups",
+          "elasticloadbalancing:DescribeLoadBalancers",
+          "elasticloadbalancing:DescribeListeners",
+          "elasticloadbalancing:DescribeTargetHealth"
+        ]
         Resource = "*"
       },
 
