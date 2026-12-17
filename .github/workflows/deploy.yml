@@ -37,7 +37,10 @@ jobs:
       - name: Define immutable image tag
         id: meta
         shell: bash
-        run: echo "tag=release-${GITHUB_SHA}" >> "$GITHUB_OUTPUT"
+        run: |
+          IMAGE_TAG="release-${GITHUB_SHA}-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"
+          echo "tag=$IMAGE_TAG" >> "$GITHUB_OUTPUT"
+          echo "Building image with tag: $IMAGE_TAG"
 
       - name: Build and push frontend image
         env:
