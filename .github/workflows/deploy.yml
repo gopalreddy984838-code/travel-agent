@@ -20,6 +20,7 @@ concurrency:
 jobs:
   deploy:
     runs-on: ubuntu-latest
+
     steps:
       - name: Checkout
         uses: actions/checkout@v4
@@ -40,7 +41,7 @@ jobs:
         run: |
           IMAGE_TAG="release-${GITHUB_SHA}-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"
           echo "tag=$IMAGE_TAG" >> "$GITHUB_OUTPUT"
-          echo "Building image with tag: $IMAGE_TAG"
+          echo "Building images with tag: $IMAGE_TAG"
 
       - name: Build and push frontend image
         env:
@@ -63,8 +64,6 @@ jobs:
           docker build -t "$REGISTRY/$REPOSITORY:$TAG" ./backend
           docker push "$REGISTRY/$REPOSITORY:$TAG"
 
-     
-
       - name: Deploy backend task definition
         env:
           CLUSTER: ${{ vars.ECS_CLUSTER }}
@@ -72,7 +71,10 @@ jobs:
           FAMILY: ${{ vars.ECS_BACKEND_TASK_FAMILY }}
           CONTAINER: backend
           IMAGE: ${{ steps.ecr.outputs.registry }}/${{ vars.ECR_BACKEND }}:${{ steps.meta.outputs.tag }}
+        shell: bash
         run: |
+          set -euo pipefail
+
           aws ecs describe-task-definition \
             --task-definition "$FAMILY" \
             --query taskDefinition > task-definition.json
@@ -90,6 +92,8 @@ jobs:
             --query 'taskDefinition.taskDefinitionArn' \
             --output text)
 
+          echo "Registered backend task definition: $TASK_ARN"
+
           aws ecs update-service \
             --cluster "$CLUSTER" \
             --service "$SERVICE" \
@@ -99,8 +103,6 @@ jobs:
           aws ecs wait services-stable \
             --cluster "$CLUSTER" \
             --services "$SERVICE"
-
-
 
       - name: Deploy frontend task definition
         env:
@@ -109,7 +111,10 @@ jobs:
           FAMILY: ${{ vars.ECS_FRONTEND_TASK_FAMILY }}
           CONTAINER: frontend
           IMAGE: ${{ steps.ecr.outputs.registry }}/${{ vars.ECR_FRONTEND }}:${{ steps.meta.outputs.tag }}
+        shell: bash
         run: |
+          set -euo pipefail
+
           aws ecs describe-task-definition \
             --task-definition "$FAMILY" \
             --query taskDefinition > task-definition.json
@@ -127,6 +132,8 @@ jobs:
             --query 'taskDefinition.taskDefinitionArn' \
             --output text)
 
+          echo "Registered frontend task definition: $TASK_ARN"
+
           aws ecs update-service \
             --cluster "$CLUSTER" \
             --service "$SERVICE" \
@@ -136,3 +143,95 @@ jobs:
           aws ecs wait services-stable \
             --cluster "$CLUSTER" \
             --services "$SERVICE"
+
+      - name: Expose frontend Load Balancer URL
+        id: frontend-url
+        shell: bash
+        env:
+          CLUSTER: ${{ vars.ECS_CLUSTER }}
+          SERVICE: ${{ vars.ECS_FRONTEND_SERVICE }}
+          AWS_REGION: ${{ vars.AWS_REGION }}
+        run: |
+          set -euo pipefail
+
+          echo "Looking up frontend Load Balancer for ECS service: $SERVICE"
+
+          TARGET_GROUP_ARN=$(aws ecs describe-services \
+            --cluster "$CLUSTER" \
+            --services "$SERVICE" \
+            --query 'services[0].loadBalancers[0].targetGroupArn' \
+            --output text)
+
+          if [[ -z "$TARGET_GROUP_ARN" || "$TARGET_GROUP_ARN" == "None" ]]; then
+            echo "ERROR: No target group is attached to the frontend ECS service."
+            exit 1
+          fi
+
+          LB_ARN=$(aws elbv2 describe-target-groups \
+            --target-group-arns "$TARGET_GROUP_ARN" \
+            --query 'TargetGroups[0].LoadBalancerArns[0]' \
+            --output text)
+
+          if [[ -z "$LB_ARN" || "$LB_ARN" == "None" ]]; then
+            echo "ERROR: No Load Balancer is associated with frontend target group: $TARGET_GROUP_ARN"
+            exit 1
+          fi
+
+          LB_INFO=$(aws elbv2 describe-load-balancers \
+            --load-balancer-arns "$LB_ARN" \
+            --query 'LoadBalancers[0].[DNSName,Scheme,State.Code]' \
+            --output text)
+
+          LB_DNS=$(echo "$LB_INFO" | awk '{print $1}')
+          LB_SCHEME=$(echo "$LB_INFO" | awk '{print $2}')
+          LB_STATE=$(echo "$LB_INFO" | awk '{print $3}')
+
+          if [[ -z "$LB_DNS" || "$LB_DNS" == "None" ]]; then
+            echo "ERROR: Could not retrieve the frontend Load Balancer DNS name."
+            exit 1
+          fi
+
+          HTTPS_LISTENER=$(aws elbv2 describe-listeners \
+            --load-balancer-arn "$LB_ARN" \
+            --query "Listeners[?Protocol=='HTTPS'].Protocol | [0]" \
+            --output text)
+
+          if [[ "$HTTPS_LISTENER" == "HTTPS" ]]; then
+            FRONTEND_URL="https://${LB_DNS}"
+          else
+            FRONTEND_URL="http://${LB_DNS}"
+          fi
+
+          echo "url=$FRONTEND_URL" >> "$GITHUB_OUTPUT"
+          echo "Frontend URL: $FRONTEND_URL"
+          echo "Load Balancer scheme: $LB_SCHEME"
+          echo "Load Balancer state: $LB_STATE"
+
+          {
+            echo "## Frontend deployment"
+            echo ""
+            echo "**Frontend URL:** [$FRONTEND_URL]($FRONTEND_URL)"
+            echo ""
+            echo "- Load Balancer scheme: \`$LB_SCHEME\`"
+            echo "- Load Balancer state: \`$LB_STATE\`"
+            echo "- Image tag: \`${{ steps.meta.outputs.tag }}\`"
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Check frontend Load Balancer target health
+        env:
+          CLUSTER: ${{ vars.ECS_CLUSTER }}
+          SERVICE: ${{ vars.ECS_FRONTEND_SERVICE }}
+        shell: bash
+        run: |
+          set -euo pipefail
+
+          TARGET_GROUP_ARN=$(aws ecs describe-services \
+            --cluster "$CLUSTER" \
+            --services "$SERVICE" \
+            --query 'services[0].loadBalancers[0].targetGroupArn' \
+            --output text)
+
+          aws elbv2 describe-target-health \
+            --target-group-arn "$TARGET_GROUP_ARN" \
+            --query 'TargetHealthDescriptions[*].{Target:Target.Id,Port:Target.Port,State:TargetHealth.State,Reason:TargetHealth.Reason,Description:TargetHealth.Description}' \
+            --output table
