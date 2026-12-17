@@ -4,9 +4,9 @@ from langchain_openai import ChatOpenAI
 
 load_dotenv()
 
-TAVILY_API_KEY = os.getenv("TAVILY_API_KEY")
-AVIATION_STACK_API_KEY = os.getenv("AVIATION_STACK_API_KEY")
-OPENWEATHER_API_KEY = os.getenv("OPENWEATHER_API_KEY")
+TAVILY_API_KEY = "tvly-2oRCgE-LLLPFEQ3KEHYwt89ZslwxIjFcocgcLwgXtu8SMaJNl"
+AVIATION_STACK_API_KEY = "4dc2dcb4b56984a410bb5b6a8360397c"
+OPENWEATHER_API_KEY = "6b8112248929ce535f7bedfd2f0c683c"
 DATABASE_URL = os.getenv("DATABASE_URL")
 
 def get_llm():
