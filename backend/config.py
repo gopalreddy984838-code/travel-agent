@@ -10,14 +10,11 @@ OPENWEATHER_API_KEY = os.getenv("OPENWEATHER_API_KEY")
 DATABASE_URL = os.getenv("DATABASE_URL")
 
 def get_llm():
-    api_key = os.getenv("AI_CREDITS_API_KEY")
-
-    if not api_key:
-        raise RuntimeError("AI_CREDITS_API_KEY is missing")
+    
 
     return ChatOpenAI(
         model=os.getenv("AI_CREDITS_MODEL", "gpt-4o-mini"),
-        api_key=api_key,
+        api_key="sk-live-02da77c6fceb37b8e9460942344fa49ea2ae788bd3713d3fa9652489770b6f2a",
         base_url=os.getenv(
             "AI_CREDITS_BASE_URL",
             "https://api.aicredits.in/v1"
