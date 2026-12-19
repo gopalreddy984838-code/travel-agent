@@ -4,7 +4,7 @@ from langchain_openai import ChatOpenAI
 
 load_dotenv()
 
-TAVILY_API_KEY = "tvly-2oRCgE-LLLPFEQ3KEHYwt89ZslwxIjFcocgcLwgXtu8SMaJNl"
+TAVILY_API_KEY = "tvly-437vzn-y95Onrk1yfFlodyuNGSUKGPO0VHN3hogHMQaIcO7Hs"
 AVIATION_STACK_API_KEY = "4dc2dcb4b56984a410bb5b6a8360397c"
 OPENWEATHER_API_KEY = "6b8112248929ce535f7bedfd2f0c683c"
 DATABASE_URL = os.getenv("DATABASE_URL")
