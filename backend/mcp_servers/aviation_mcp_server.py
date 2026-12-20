@@ -17,7 +17,7 @@ BASE_DIR = Path(__file__).resolve().parent.parent
 
 load_dotenv(BASE_DIR / ".env")
 
-AVIATION_STACK_API_KEY = "4dc2dcb4b56984a410bb5b6a8360397c"
+AVIATION_STACK_API_KEY = os.getenv("AVIATION_STACK_API_KEY")
 
 AVIATION_BASE_URL = "https://api.aviationstack.com/v1"
 
