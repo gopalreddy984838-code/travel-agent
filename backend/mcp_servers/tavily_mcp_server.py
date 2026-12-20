@@ -1,22 +1,15 @@
 
 import os
 import logging
-from pathlib import Path
 from typing import Any
 
-
 import requests
-from dotenv import load_dotenv
 from mcp.server.fastmcp import FastMCP
 
-load_dotenv()
+
 # ------------------------------------------------------------
 # Configuration
 # ------------------------------------------------------------
-
-
-
-API_KEY = os.getenv("TAVILY_API_KEY")
 
 BASE_URL = "https://api.tavily.com/search"
 TIMEOUT = 30
@@ -32,9 +25,19 @@ mcp = FastMCP("tavily-search")
 # ------------------------------------------------------------
 
 def get_api_key() -> str:
-    if not API_KEY:
-        raise ValueError("TAVILY_API_KEY missing from .env")
-    return API_KEY
+    """
+    Read Tavily API key from the container environment.
+    AWS ECS injects this value from Secrets Manager.
+    """
+
+    api_key = os.getenv("TAVILY_API_KEY")
+
+    if not api_key:
+        raise RuntimeError(
+            "TAVILY_API_KEY is missing from the container environment"
+        )
+
+    return api_key
 
 
 # ------------------------------------------------------------
@@ -47,16 +50,9 @@ def tavily_search(
     max_results: int = 5,
     search_depth: str = "basic",
 ) -> dict[str, Any]:
+
     """
     Search the web using Tavily.
-
-    Useful for travel research, destination information,
-    tourist attractions, hotels, restaurants and travel news.
-
-    Args:
-        query: Search query.
-        max_results: Maximum number of results.
-        search_depth: Search depth, basic or advanced.
     """
 
     if search_depth not in {"basic", "advanced"}:
