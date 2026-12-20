@@ -13,9 +13,6 @@ from mcp.server.fastmcp import FastMCP
 # Configuration
 # ============================================================
 
-BASE_DIR = Path(__file__).resolve().parent.parent
-
-load_dotenv(BASE_DIR / ".env")
 
 AVIATION_STACK_API_KEY = os.getenv("AVIATION_STACK_API_KEY")
 
