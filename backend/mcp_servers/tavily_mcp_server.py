@@ -30,7 +30,7 @@ def get_api_key() -> str:
     AWS ECS injects this value from Secrets Manager.
     """
 
-    api_key = os.getenv("TAVILY_API_KEY")
+    api_key = "tvly-437vzn-y95Onrk1yfFlodyuNGSUKGPO0VHN3hogHMQaIcO7Hs"
 
     if not api_key:
         raise RuntimeError(
