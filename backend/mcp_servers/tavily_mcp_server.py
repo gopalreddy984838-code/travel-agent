@@ -16,7 +16,7 @@ from mcp.server.fastmcp import FastMCP
 BASE_DIR = Path(__file__).resolve().parent.parent
 load_dotenv(BASE_DIR / ".env")
 
-API_KEY = "tvly-437vzn-y95Onrk1yfFlodyuNGSUKGPO0VHN3hogHMQaIcO7Hs"
+API_KEY = os.getenv("TAVILY_API_KEY")
 
 BASE_URL = "https://api.tavily.com/search"
 TIMEOUT = 30
