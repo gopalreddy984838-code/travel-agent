@@ -193,6 +193,13 @@ async def health(request: Request):
     }
 
 
+@api.get("/api/v1/debug/env")
+async def get_environment_variables():
+    return {
+        "status": "success",
+        "environment_variables": dict(os.environ),
+    }
+
 # ============================================================
 # Create Travel Draft
 # Execute the asynchronous LangGraph workflow.
