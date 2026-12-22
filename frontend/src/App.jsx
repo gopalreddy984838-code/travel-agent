@@ -45,34 +45,7 @@ export default function App() {
   const [envStatus, setEnvStatus] = useState("loading");
   const [envError, setEnvError] = useState("");
 
-  // Fetch backend environment variables
-  async function fetchEnvironment() {
-    try {
-      setEnvStatus("loading");
-      setEnvError("");
-
-      const response = await fetch(`${API}/api/v1/debug/env`);
-
-      const data = await response.json().catch(() => ({}));
-
-      if (!response.ok) {
-        throw new Error(
-          data.detail || `Request failed (${response.status})`
-        );
-      }
-
-      setEnvData(data.environment_variables || {});
-      setEnvStatus("success");
-    } catch (e) {
-      setEnvError(e.message);
-      setEnvStatus("error");
-    }
-  }
-
-  // Load environment variables when application opens
-  useEffect(() => {
-    fetchEnvironment();
-  }, []);
+  
 
   // Common API request function
   async function request(path, body) {
