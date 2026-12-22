@@ -14,7 +14,7 @@ import remarkGfm from "remark-gfm";
 
 const API = import.meta.env.VITE_API_BASE_URL || "";
 
-// Reusable Markdown section for LLM responses
+// Reusable Markdown section
 function Section({ title, children }) {
   if (children === null || children === undefined || children === "") {
     return null;
@@ -26,8 +26,155 @@ function Section({ title, children }) {
 
       <div className="markdown">
         <ReactMarkdown remarkPlugins={[remarkGfm]}>
-          {String(children).trim()}
+          {typeof children === "string"
+            ? children.trim()
+            : JSON.stringify(children, null, 2)}
         </ReactMarkdown>
+      </div>
+    </section>
+  );
+}
+
+// Dedicated hotel information display
+function HotelSection({ hotels }) {
+  if (!hotels) return null;
+
+  let hotelList = hotels;
+
+  // Parse JSON string if the API returns a string
+  if (typeof hotelList === "string") {
+    try {
+      hotelList = JSON.parse(hotelList);
+    } catch {
+      return <Section title="Hotels" children={hotels} />;
+    }
+  }
+
+  // Handle different API response structures
+  if (!Array.isArray(hotelList)) {
+    hotelList =
+      hotelList.hotels ||
+      hotelList.results ||
+      hotelList.data ||
+      hotelList.recommendations ||
+      [];
+  }
+
+  if (!Array.isArray(hotelList) || hotelList.length === 0) {
+    return <Section title="Hotels" children={hotels} />;
+  }
+
+  return (
+    <section className="result-section">
+      <h3>Recommended Hotels</h3>
+
+      <div style={{ display: "grid", gap: "12px" }}>
+        {hotelList.map((hotel, index) => {
+          const name =
+            hotel.name ||
+            hotel.hotel_name ||
+            hotel.title ||
+            `Hotel ${index + 1}`;
+
+          const location =
+            hotel.location ||
+            hotel.address ||
+            hotel.city ||
+            "Location not provided";
+
+          const price =
+            hotel.price_per_night ??
+            hotel.price ??
+            hotel.nightly_rate ??
+            hotel.rate;
+
+          const rating =
+            hotel.rating ??
+            hotel.stars ??
+            hotel.review_score;
+
+          const description =
+            hotel.description ||
+            hotel.summary ||
+            hotel.details;
+
+          const bookingUrl =
+            hotel.booking_url ||
+            hotel.url ||
+            hotel.link;
+
+          const amenities =
+            hotel.amenities ||
+            hotel.facilities ||
+            [];
+
+          return (
+            <div
+              key={hotel.id || hotel.hotel_id || index}
+              style={{
+                border: "1px solid #e5eae1",
+                borderRadius: "10px",
+                padding: "15px",
+                background: "#fafbf9",
+              }}
+            >
+              <h4
+                style={{
+                  margin: "0 0 10px",
+                  color: "#344b35",
+                  fontSize: "15px",
+                }}
+              >
+                {index + 1}. {name}
+              </h4>
+
+              <p>
+                <strong>Location:</strong> {location}
+              </p>
+
+              {price !== undefined && (
+                <p>
+                  <strong>Price:</strong> {price}
+                </p>
+              )}
+
+              {rating !== undefined && (
+                <p>
+                  <strong>Rating:</strong> ⭐ {rating}
+                </p>
+              )}
+
+              {description && (
+                <p>{description}</p>
+              )}
+
+              {Array.isArray(amenities) && amenities.length > 0 && (
+                <p>
+                  <strong>Amenities:</strong>{" "}
+                  {amenities.join(", ")}
+                </p>
+              )}
+
+              {typeof bookingUrl === "string" &&
+                /^https?:\/\//i.test(bookingUrl) && (
+                  <a
+                    href={bookingUrl}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    style={{
+                      display: "inline-block",
+                      marginTop: "8px",
+                      color: "#426d49",
+                      fontSize: "12px",
+                      fontWeight: "600",
+                    }}
+                  >
+                    View Hotel / Booking →
+                  </a>
+                )}
+            </div>
+          );
+        })}
       </div>
     </section>
   );
@@ -42,6 +189,7 @@ export default function App() {
   const [error, setError] = useState("");
   const [feedback, setFeedback] = useState("");
 
+  // API request handler
   async function request(path, body) {
     const response = await fetch(`${API}${path}`, {
       method: "POST",
@@ -54,12 +202,15 @@ export default function App() {
     const data = await response.json().catch(() => ({}));
 
     if (!response.ok) {
-      throw new Error(data.detail || `Request failed (${response.status})`);
+      throw new Error(
+        data.detail || `Request failed (${response.status})`
+      );
     }
 
     return data;
   }
 
+  // Create travel draft
   async function createPlan(event) {
     event.preventDefault();
 
@@ -85,6 +236,7 @@ export default function App() {
     }
   }
 
+  // Approve or request revisions
   async function submitApproval(approved) {
     setStatus("loading");
     setError("");
@@ -110,11 +262,14 @@ export default function App() {
 
   return (
     <main className="shell">
+
+      {/* Header */}
       <header className="topbar">
         <div className="brand">
           <span className="brand-icon">
             <Plane size={21} />
           </span>
+
           <span>
             Waypoint <b>AI</b>
           </span>
@@ -126,6 +281,7 @@ export default function App() {
         </span>
       </header>
 
+      {/* Hero */}
       <div className="hero">
         <div className="eyebrow">
           <Sparkles size={15} />
@@ -139,18 +295,21 @@ export default function App() {
         </h1>
 
         <p>
-          Tell us where you want to go. Your specialist AI agents will
-          coordinate the details.
+          Tell us where you want to go. Your specialist AI agents
+          will coordinate the details.
         </p>
       </div>
 
       <div className="layout">
+
+        {/* Travel request form */}
         <form className="planner panel" onSubmit={createPlan}>
           <div className="panel-heading">
             <div>
               <span className="step">01 / YOUR TRIP</span>
               <h2>Where to next?</h2>
             </div>
+
             <MapPin size={21} />
           </div>
 
@@ -200,7 +359,9 @@ export default function App() {
           )}
         </form>
 
+        {/* Results */}
         <div className="results">
+
           {!result && (
             <div className="empty panel">
               <div className="empty-icon">
@@ -210,14 +371,16 @@ export default function App() {
               <h2>Your itinerary will appear here</h2>
 
               <p>
-                Flights, stays, weather, budget and a day-by-day plan —
-                brought together in one place.
+                Flights, stays, weather, budget and a day-by-day
+                plan — brought together in one place.
               </p>
             </div>
           )}
 
           {result && (
             <>
+
+              {/* Trip strategy */}
               {result.supervisor_reasoning && (
                 <div className="panel summary">
                   <span className="step">TRIP STRATEGY</span>
@@ -225,21 +388,37 @@ export default function App() {
                   <p>{result.supervisor_reasoning}</p>
 
                   <small>
-                    Specialists: {(result.selected_agents || []).join(" · ")}
+                    Specialists:{" "}
+                    {(result.selected_agents || []).join(" · ")}
                   </small>
                 </div>
               )}
 
+              {/* Research information */}
               <div className="panel">
                 <span className="step">02 / RESEARCH</span>
                 <h2>Travel intelligence</h2>
 
-                <Section title="Flights" children={result.flight_results} />
-                <Section title="Hotels" children={result.hotel_results} />
-                <Section title="Weather" children={result.weather_results} />
-                <Section title="Budget" children={result.budget_results} />
+                <Section
+                  title="Flights"
+                  children={result.flight_results}
+                />
+
+                {/* Dedicated hotel cards */}
+                <HotelSection hotels={result.hotel_results} />
+
+                <Section
+                  title="Weather"
+                  children={result.weather_results}
+                />
+
+                <Section
+                  title="Budget"
+                  children={result.budget_results}
+                />
               </div>
 
+              {/* Draft itinerary */}
               {draft && (
                 <div className="panel">
                   <span className="step">03 / DRAFT ITINERARY</span>
@@ -252,6 +431,7 @@ export default function App() {
                 </div>
               )}
 
+              {/* Approval */}
               {status === "awaiting_approval" && (
                 <div className="panel approval">
                   <span className="step">04 / YOUR DECISION</span>
@@ -291,6 +471,7 @@ export default function App() {
                 </div>
               )}
 
+              {/* Final response */}
               {result.final_response && (
                 <div className="panel final">
                   <span className="step">FINAL TRAVEL PLAN</span>
@@ -302,15 +483,20 @@ export default function App() {
                   />
                 </div>
               )}
+
             </>
           )}
         </div>
       </div>
 
+      {/* Footer */}
       <footer>
         WAYPOINT AI
-        <span>Thoughtful journeys, intelligently planned.</span>
+        <span>
+          Thoughtful journeys, intelligently planned.
+        </span>
       </footer>
+
     </main>
   );
 }
